@@ -4,14 +4,18 @@
 const STORAGE_KEY = 'kommunalka_payments';
 const CURRENCY = 'MDL';
 
-const UTILITY_TYPES = [
-    { id: 'water',       label: 'Вода',          emoji: '💧' },
-    { id: 'gas',         label: 'Газ',           emoji: '🔥' },
-    { id: 'electricity', label: 'Электричество', emoji: '⚡' },
-    { id: 'heating',     label: 'Отопление',     emoji: '🌡️' },
-    { id: 'trash',       label: 'Вывоз мусора',  emoji: '🗑️' },
-    { id: 'internet',    label: 'Интернет',      emoji: '📶' },
-    { id: 'other',       label: 'Прочее',        emoji: '📄' },
+const TYPES_KEY = 'kommunalka_types';
+
+// Стандартный список услуг. Пользователь может менять его в приложении.
+const DEFAULT_TYPES = [
+    { id: 'water',       label: 'Вода',           emoji: '💧' },
+    { id: 'gas',         label: 'Газ',            emoji: '🔥' },
+    { id: 'electricity', label: 'Электричество',  emoji: '⚡' },
+    { id: 'heating',     label: 'Отопление',      emoji: '🌡️' },
+    { id: 'trash',       label: 'Вывоз мусора',   emoji: '🗑️' },
+    { id: 'internet',    label: 'Интернет',       emoji: '📶' },
+    { id: 'mobile',      label: 'Мобильная связь', emoji: '📱' },
+    { id: 'other',       label: 'Прочее',         emoji: '📄' },
 ];
 
 const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
@@ -20,6 +24,7 @@ const PAID_PREVIEW_LIMIT = 5;
 
 // ---------- Состояние ----------
 const state = {
+    types: [],
     payments: [],
     tab: 'payments',
     filter: 'all',
@@ -65,7 +70,9 @@ function formatDate(iso) {
 }
 
 function typeInfo(id) {
-    return UTILITY_TYPES.find(t => t.id === id) || UTILITY_TYPES[UTILITY_TYPES.length - 1];
+    return state.types.find(t => t.id === id)
+        || state.types.find(t => t.id === 'other')
+        || DEFAULT_TYPES[DEFAULT_TYPES.length - 1];
 }
 
 function parseAmount(str) {
@@ -73,17 +80,68 @@ function parseAmount(str) {
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
 }
 
+// ---------- Список услуг ----------
+function firstGrapheme(str) {
+    const text = String(str || '').trim();
+    if (!text) return '';
+    if (window.Intl && Intl.Segmenter) {
+        const first = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)[Symbol.iterator]().next();
+        return first.done ? '' : first.value.segment;
+    }
+    return Array.from(text)[0];
+}
+
+function validType(t) {
+    return t && typeof t.id === 'string' && t.id && typeof t.label === 'string' && t.label.trim();
+}
+
+function loadTypes() {
+    let types = null;
+    try {
+        const parsed = JSON.parse(localStorage.getItem(TYPES_KEY));
+        if (Array.isArray(parsed)) {
+            types = parsed.filter(validType).map(t => ({
+                id: t.id, label: t.label.trim().slice(0, 30), emoji: firstGrapheme(t.emoji) || '📄',
+            }));
+        }
+    } catch (e) { /* используем стандартный список */ }
+    if (!types || !types.length) types = DEFAULT_TYPES.map(t => ({ ...t }));
+    if (!types.some(t => t.id === 'other')) types.push({ ...DEFAULT_TYPES[DEFAULT_TYPES.length - 1] });
+    state.types = types;
+}
+
+function saveTypes() {
+    try { localStorage.setItem(TYPES_KEY, JSON.stringify(state.types)); }
+    catch (e) { state.storageOk = false; }
+}
+
+function mergeTypes(incoming) {
+    incoming.filter(validType).forEach(t => {
+        if (!state.types.some(x => x.id === t.id)) {
+            const other = state.types.findIndex(x => x.id === 'other');
+            state.types.splice(other < 0 ? state.types.length : other, 0,
+                { id: t.id, label: t.label.trim().slice(0, 30), emoji: firstGrapheme(t.emoji) || '📄' });
+        }
+    });
+    saveTypes();
+    refreshTypesUI();
+}
+
 // ---------- Хранилище ----------
 // Приводит запись (в том числе старого формата с полем `date`) к текущей схеме.
 function normalize(p) {
     if (!p || typeof p !== 'object') return null;
-    const amount = Number(p.amount);
-    if (!Number.isFinite(amount)) return null;
+    // сумма необязательна: null = «ещё неизвестна»
+    let amount = null;
+    if (p.amount !== null && p.amount !== undefined && p.amount !== '') {
+        amount = Number(p.amount);
+        if (!Number.isFinite(amount)) return null;
+    }
     const createdAt = p.createdAt || p.date || new Date().toISOString();
     const isPaid = Boolean(p.isPaid);
     return {
         id: String(p.id || uid()),
-        type: UTILITY_TYPES.some(t => t.id === p.type) ? p.type : 'other',
+        type: state.types.some(t => t.id === p.type) ? p.type : 'other',
         amount,
         period: /^\d{4}-(0[1-9]|1[0-2])$/.test(p.period) ? p.period : String(createdAt).slice(0, 7),
         account: String(p.account || ''),
@@ -139,14 +197,18 @@ function cardHTML(p, { withPayButton }) {
                 ${when ? `<span class="card-sub">${esc(when)}</span>` : ''}
             </span>
             <span class="card-right">
-                <span class="card-amount">${esc(formatMoney(p.amount))}</span>
+                ${p.amount != null
+                    ? `<span class="card-amount">${esc(formatMoney(p.amount))}</span>`
+                    : `<span class="card-amount no-amount">Сумма не указана</span>`}
                 ${p.isPaid
                     ? `<span class="badge paid">✓ Оплачено</span>`
                     : `<span class="badge unpaid">К оплате</span>`}
             </span>
         </button>
         ${withPayButton && !p.isPaid
-            ? `<button type="button" class="btn-pay" data-action="pay" data-id="${esc(p.id)}">Отметить оплаченным</button>`
+            ? (p.amount != null
+                ? `<button type="button" class="btn-pay" data-action="pay" data-id="${esc(p.id)}">Отметить оплаченным</button>`
+                : `<button type="button" class="btn-pay secondary" data-action="edit" data-id="${esc(p.id)}">Указать сумму</button>`)
             : ''}
     </article>`;
 }
@@ -167,11 +229,12 @@ function renderPayments() {
     const paid = state.payments.filter(p => p.isPaid)
         .sort((a, b) => String(b.paidAt).localeCompare(String(a.paidAt)));
 
-    const debt = unpaid.reduce((s, p) => s + p.amount, 0);
+    const debt = unpaid.reduce((s, p) => s + (p.amount || 0), 0);
+    const unknown = unpaid.filter(p => p.amount == null).length;
     summary.innerHTML = unpaid.length
         ? `<div class="summary">
-               <span>К оплате (${unpaid.length})</span>
-               <strong>${esc(formatMoney(debt))}</strong>
+               <span>К оплате (${unpaid.length})${unknown ? `<small>без суммы: ${unknown}</small>` : ''}</span>
+               <strong>${debt > 0 || !unknown ? esc(formatMoney(debt)) : '—'}</strong>
            </div>`
         : `<div class="summary ok"><span>Всё оплачено</span><strong>🎉</strong></div>`;
 
@@ -203,7 +266,7 @@ function filteredPayments() {
         if (q) {
             const haystack = [
                 typeInfo(p.type).label, p.period, formatPeriod(p.period),
-                p.amount.toFixed(2), p.account, p.note,
+                p.amount != null ? p.amount.toFixed(2) : '', p.account, p.note,
             ].join(' ').toLowerCase();
             if (!haystack.includes(q)) return false;
         }
@@ -228,7 +291,7 @@ function renderHistory() {
     });
 
     container.innerHTML = [...groups].map(([period, group]) => {
-        const total = group.reduce((s, p) => s + p.amount, 0);
+        const total = group.reduce((s, p) => s + (p.amount || 0), 0);
         return `<div class="group-head">
                     <h2 class="section-title">${esc(formatPeriod(period))}</h2>
                     <span class="group-total">${esc(formatMoney(total))}</span>
@@ -240,8 +303,10 @@ function renderHistory() {
 function buildFilterChips() {
     const chip = (id, label, active) =>
         `<button type="button" class="chip${active ? ' active' : ''}" data-filter="${id}" aria-pressed="${active}">${label}</button>`;
+    if (state.filter !== 'all' && !state.types.some(t => t.id === state.filter)) state.filter = 'all';
     $('#filter-chips').innerHTML =
-        chip('all', 'Все', true) + UTILITY_TYPES.map(t => chip(t.id, `${t.emoji} ${esc(t.label)}`, false)).join('');
+        chip('all', 'Все', state.filter === 'all') +
+        state.types.map(t => chip(t.id, `${t.emoji} ${esc(t.label)}`, state.filter === t.id)).join('');
 }
 
 // ---------- Рендер: Статистика ----------
@@ -259,14 +324,14 @@ function renderStats() {
     const yearPrefix = `${state.year}-`;
     const inYear = state.payments.filter(p => p.period.startsWith(yearPrefix));
 
-    const paid = inYear.filter(p => p.isPaid).reduce((s, p) => s + p.amount, 0);
-    const debt = inYear.filter(p => !p.isPaid).reduce((s, p) => s + p.amount, 0);
+    const paid = inYear.filter(p => p.isPaid).reduce((s, p) => s + (p.amount || 0), 0);
+    const debt = inYear.filter(p => !p.isPaid).reduce((s, p) => s + (p.amount || 0), 0);
     $('#stat-paid').textContent = formatMoney(paid);
     $('#stat-debt').textContent = formatMoney(debt);
 
     // График: 12 месяцев выбранного года
     const monthly = Array(12).fill(0);
-    inYear.forEach(p => { monthly[Number(p.period.slice(5)) - 1] += p.amount; });
+    inYear.forEach(p => { monthly[Number(p.period.slice(5)) - 1] += p.amount || 0; });
     const max = Math.max(...monthly);
     const chart = $('#chart');
     if (max === 0) {
@@ -284,8 +349,8 @@ function renderStats() {
     }
 
     // Разбивка по услугам
-    const byType = UTILITY_TYPES
-        .map(t => ({ t, sum: inYear.filter(p => p.type === t.id).reduce((s, p) => s + p.amount, 0) }))
+    const byType = state.types
+        .map(t => ({ t, sum: inYear.filter(p => p.type === t.id).reduce((s, p) => s + (p.amount || 0), 0) }))
         .filter(x => x.sum > 0)
         .sort((a, b) => b.sum - a.sum);
     const total = byType.reduce((s, x) => s + x.sum, 0);
@@ -344,9 +409,9 @@ function openForm(id = null) {
     $('#sheet-title').textContent = p ? 'Изменить счёт' : 'Новый счёт';
     $('#f-delete').hidden = !p;
 
-    const type = p ? p.type : UTILITY_TYPES[0].id;
+    const type = p ? p.type : state.types[0].id;
     $('#f-type').value = type;
-    $('#f-amount').value = p ? String(p.amount).replace('.', ',') : '';
+    $('#f-amount').value = p && p.amount != null ? String(p.amount).replace('.', ',') : '';
     $('#f-period').value = p ? p.period : currentPeriod();
     $('#f-account').value = p ? p.account : lastAccountFor(type);
     $('#f-note').value = p ? p.note : '';
@@ -363,14 +428,15 @@ function closeForm() {
 
 function submitForm(e) {
     e.preventDefault();
-    const amount = parseAmount($('#f-amount').value);
+    const rawAmount = $('#f-amount').value.trim();
+    const amount = rawAmount === '' ? null : parseAmount(rawAmount);
     const period = $('#f-period').value;
+    const isPaid = $('#f-paid').checked;
 
-    if (!(amount > 0)) return showFormError('Введите сумму больше нуля');
+    if (amount !== null && !(amount > 0)) return showFormError('Сумма должна быть больше нуля (или оставьте поле пустым)');
     if (amount > 10_000_000) return showFormError('Слишком большая сумма');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return showFormError('Выберите период');
-
-    const isPaid = $('#f-paid').checked;
+    if (isPaid && amount === null) return showFormError('Чтобы отметить счёт оплаченным, укажите сумму');
     const fields = {
         type: $('#f-type').value,
         amount,
@@ -410,6 +476,7 @@ function deleteCurrent() {
 function payPayment(id) {
     const p = state.payments.find(x => x.id === id);
     if (!p || p.isPaid) return;
+    if (p.amount == null) return openForm(id);
     p.isPaid = true;
     p.paidAt = new Date().toISOString();
     saveData();
@@ -451,7 +518,7 @@ function download(filename, content, mime) {
 
 function exportJSON() {
     const stamp = new Date().toISOString().slice(0, 10);
-    download(`kommunalka-${stamp}.json`, JSON.stringify(state.payments, null, 2), 'application/json');
+    download(`kommunalka-${stamp}.json`, JSON.stringify({ version: 2, types: state.types, payments: state.payments }, null, 2), 'application/json');
 }
 
 function exportCSV() {
@@ -464,7 +531,7 @@ function exportCSV() {
     const rows = [...state.payments]
         .sort((a, b) => a.period.localeCompare(b.period))
         .map(p => [
-            p.period, typeInfo(p.type).label, p.amount.toFixed(2).replace('.', ','),
+            p.period, typeInfo(p.type).label, p.amount != null ? p.amount.toFixed(2).replace('.', ',') : '',
             p.isPaid ? 'Оплачено' : 'К оплате', p.paidAt ? formatDate(p.paidAt) : '', p.account, p.note,
         ]);
     const csv = '﻿' + [header, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
@@ -476,9 +543,11 @@ function importJSON(file) {
     reader.onerror = () => toast('Не удалось прочитать файл');
     reader.onload = () => {
         try {
-            const data = JSON.parse(reader.result);
-            if (!Array.isArray(data)) throw new Error('not array');
-            const incoming = data.map(normalize).filter(Boolean);
+            const parsed = JSON.parse(reader.result);
+            const list = Array.isArray(parsed) ? parsed : parsed && parsed.payments;
+            if (!Array.isArray(list)) throw new Error('bad format');
+            if (parsed && Array.isArray(parsed.types)) mergeTypes(parsed.types);
+            const incoming = list.map(normalize).filter(Boolean);
             if (!incoming.length) return toast('В файле нет счетов');
             const byId = new Map(state.payments.map(p => [p.id, p]));
             let added = 0;
@@ -491,6 +560,90 @@ function importJSON(file) {
         }
     };
     reader.readAsText(file);
+}
+
+// ---------- Редактор списка услуг ----------
+function renderTypeSelect() {
+    const select = $('#f-type');
+    const current = select.value;
+    select.innerHTML = state.types
+        .map(t => `<option value="${esc(t.id)}">${esc(t.emoji)} ${esc(t.label)}</option>`).join('');
+    if (state.types.some(t => t.id === current)) select.value = current;
+}
+
+function refreshTypesUI() {
+    renderTypeSelect();
+    buildFilterChips();
+    renderAll();
+}
+
+function renderTypesList() {
+    $('#types-list').innerHTML = state.types.map(t => `
+        <div class="type-row" data-id="${esc(t.id)}">
+            <input type="text" class="type-emoji" data-field="emoji" value="${esc(t.emoji)}" aria-label="Значок услуги">
+            <input type="text" class="type-name" data-field="label" value="${esc(t.label)}" maxlength="30" aria-label="Название услуги">
+            ${t.id === 'other'
+                ? `<span class="type-lock" title="Эту услугу нельзя удалить">🔒</span>`
+                : `<button type="button" class="type-del" data-action="delete-type" data-id="${esc(t.id)}" aria-label="Удалить: ${esc(t.label)}">🗑️</button>`}
+        </div>`).join('');
+}
+
+function openTypes() {
+    renderTypesList();
+    $('#new-type-emoji').value = '';
+    $('#new-type-name').value = '';
+    $('#types-sheet').showModal();
+}
+
+function closeTypes() {
+    if ($('#types-sheet').open) $('#types-sheet').close();
+}
+
+function onTypeFieldChange(e) {
+    const input = e.target.closest('[data-field]');
+    if (!input) return;
+    const row = input.closest('.type-row');
+    const type = state.types.find(t => t.id === row.dataset.id);
+    if (!type) return;
+    if (input.dataset.field === 'emoji') {
+        type.emoji = firstGrapheme(input.value) || type.emoji;
+        input.value = type.emoji;
+    } else {
+        const name = input.value.trim();
+        if (name) type.label = name; else input.value = type.label;
+    }
+    saveTypes();
+    refreshTypesUI();
+}
+
+function addType() {
+    const name = $('#new-type-name').value.trim();
+    if (!name) { $('#new-type-name').focus(); return; }
+    const type = { id: 'c_' + uid().replace(/-/g, '').slice(0, 8), label: name.slice(0, 30), emoji: firstGrapheme($('#new-type-emoji').value) || '📄' };
+    const other = state.types.findIndex(t => t.id === 'other');
+    state.types.splice(other < 0 ? state.types.length : other, 0, type);
+    saveTypes();
+    renderTypesList();
+    $('#new-type-emoji').value = '';
+    $('#new-type-name').value = '';
+    $('#new-type-name').focus();
+    refreshTypesUI();
+}
+
+function deleteType(id) {
+    const type = state.types.find(t => t.id === id);
+    if (!type || id === 'other') return;
+    const used = state.payments.filter(p => p.type === id);
+    const msg = used.length
+        ? `Удалить «${type.label}»? Счета этой услуги (${used.length}) будут перенесены в «Прочее».`
+        : `Удалить «${type.label}»?`;
+    if (!confirm(msg)) return;
+    used.forEach(p => { p.type = 'other'; });
+    state.types = state.types.filter(t => t.id !== id);
+    saveTypes();
+    renderTypesList();
+    if (used.length) saveData();
+    refreshTypesUI();
 }
 
 // ---------- События ----------
@@ -523,6 +676,10 @@ function onClick(e) {
         case 'close': return closeForm();
         case 'delete': return deleteCurrent();
         case 'toggle-paid': state.showAllPaid = !state.showAllPaid; return renderPayments();
+        case 'manage-types': return openTypes();
+        case 'close-types': return closeTypes();
+        case 'add-type': return addType();
+        case 'delete-type': return deleteType(el.dataset.id);
         case 'export-json': return exportJSON();
         case 'export-csv': return exportCSV();
         case 'import': return $('#import-file').click();
@@ -530,10 +687,10 @@ function onClick(e) {
 }
 
 function init() {
+    loadTypes();
     loadData();
 
-    $('#f-type').innerHTML = UTILITY_TYPES
-        .map(t => `<option value="${t.id}">${t.emoji} ${esc(t.label)}</option>`).join('');
+    renderTypeSelect();
     buildFilterChips();
 
     document.addEventListener('click', onClick);
@@ -549,6 +706,9 @@ function init() {
         if (file) importJSON(file);
         e.target.value = '';
     });
+    $('#types-list').addEventListener('change', onTypeFieldChange);
+    $('#new-type-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addType(); } });
+    $('#types-sheet').addEventListener('click', e => { if (e.target === $('#types-sheet')) closeTypes(); });
     // клик по подложке закрывает окно
     sheet().addEventListener('click', e => { if (e.target === sheet()) closeForm(); });
     sheet().addEventListener('close', () => { state.editingId = null; });

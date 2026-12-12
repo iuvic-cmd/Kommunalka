@@ -67,6 +67,7 @@
 
             <h2 class="section-title">Данные</h2>
             <div class="data-actions">
+                <button type="button" class="btn-secondary" data-action="manage-types">Список услуг</button>
                 <button type="button" class="btn-secondary" data-action="export-json">Резервная копия (JSON)</button>
                 <button type="button" class="btn-secondary" data-action="export-csv">Экспорт в CSV</button>
                 <button type="button" class="btn-secondary" data-action="import">Импорт из JSON</button>
@@ -103,11 +104,15 @@
                 <button type="button" class="close-btn" data-action="close" aria-label="Закрыть">&times;</button>
             </div>
 
-            <label for="f-type">Услуга</label>
+            <div class="label-row">
+                <label for="f-type">Услуга</label>
+                <button type="button" class="link-btn" data-action="manage-types">Изменить список</button>
+            </div>
             <select id="f-type"></select>
 
             <label for="f-amount">Сумма (MDL)</label>
-            <input type="text" id="f-amount" inputmode="decimal" placeholder="0,00" autocomplete="off">
+            <input type="text" id="f-amount" inputmode="decimal" placeholder="Пока неизвестна" autocomplete="off" aria-describedby="amount-hint">
+            <p class="hint" id="amount-hint">Можно оставить пустой, если счёт ещё не пришёл. Сумму можно указать позже.</p>
 
             <label for="f-period">Период</label>
             <input type="month" id="f-period" placeholder="ГГГГ-ММ" pattern="\d{4}-\d{2}" required>
@@ -128,6 +133,24 @@
             <button type="submit" class="btn-primary" id="f-submit">Сохранить</button>
             <button type="button" class="btn-danger" id="f-delete" data-action="delete" hidden>Удалить счёт</button>
         </form>
+    </dialog>
+
+    <!-- Редактор списка услуг -->
+    <dialog id="types-sheet" aria-labelledby="types-title">
+        <div class="sheet-header">
+            <h2 id="types-title">Список услуг</h2>
+            <button type="button" class="close-btn" data-action="close-types" aria-label="Закрыть">&times;</button>
+        </div>
+        <p class="hint">Название и значок меняются прямо в строке. Значок — любой эмодзи.</p>
+        <div id="types-list" class="types-list"></div>
+
+        <h3 class="section-title">Новая услуга</h3>
+        <div class="type-row new">
+            <input type="text" id="new-type-emoji" class="type-emoji" placeholder="📄" aria-label="Значок новой услуги">
+            <input type="text" id="new-type-name" class="type-name" placeholder="Например, Охрана" maxlength="30" aria-label="Название новой услуги">
+            <button type="button" class="type-add" data-action="add-type" aria-label="Добавить услугу">+</button>
+        </div>
+        <button type="button" class="btn-primary" data-action="close-types">Готово</button>
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden>

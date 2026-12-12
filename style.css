@@ -460,3 +460,32 @@ input[type="text"], input[type="search"], input[type="number"], input[type="mont
     .toast { animation: pop 0.2s ease-out; }
     @keyframes pop { from { opacity: 0; transform: translate(-50%, 8px); } }
 }
+
+/* ---------- Счёт без суммы ---------- */
+.card-amount.no-amount { font-size: 13px; font-weight: 600; color: var(--muted); }
+.btn-pay.secondary { background: var(--accent-soft); color: var(--accent); }
+.summary span { display: flex; flex-direction: column; }
+.summary small { font-size: 12px; font-weight: 500; opacity: 0.85; }
+
+/* ---------- Список услуг ---------- */
+.label-row { display: flex; justify-content: space-between; align-items: flex-end; }
+.link-btn { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 4px 0 0 8px; }
+
+.types-list { margin-top: 8px; }
+.type-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.type-emoji { width: 56px !important; flex: none; text-align: center; padding: 10px 4px !important; }
+.type-name { flex: 1; min-width: 0; }
+.type-del, .type-add, .type-lock {
+    flex: none;
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 10px;
+    font-size: 18px;
+}
+.type-del { background: var(--red-soft); }
+.type-add { background: var(--accent); color: #fff; font-size: 26px; font-weight: 500; }
+.type-lock { opacity: 0.5; }
