@@ -490,6 +490,27 @@ input[type="text"], input[type="search"], input[type="number"], input[type="mont
 .type-add { background: var(--accent); color: #fff; font-size: 26px; font-weight: 500; }
 .type-lock { opacity: 0.5; }
 
+/* ---------- Напоминание ---------- */
+.reminder {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 16px 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 14px;
+}
+.reminder.due { background: var(--red-soft); color: var(--red); }
+.reminder small { display: block; font-weight: 500; opacity: 0.85; }
+.reminder button { flex: none; background: none; border: 1px solid currentColor; color: inherit; border-radius: 10px; padding: 6px 12px; font-weight: 700; font-size: 13px; }
+.nav-btn { position: relative; }
+.nav-dot { position: absolute; top: 8px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
+#notify-btn { margin-top: 8px; }
+
 /* ---------- Счётчики ---------- */
 .card-delta { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .card-cost { font-size: 12px; color: var(--muted); white-space: nowrap; }

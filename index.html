@@ -22,6 +22,8 @@
     </header>
 
     <main id="app">
+        <div id="reminder"></div>
+
         <!-- Счета -->
         <section id="screen-payments" class="screen active" aria-label="Счета">
             <div id="payments-summary"></div>
@@ -45,6 +47,7 @@
         <!-- Счётчики -->
         <section id="screen-meters" class="screen" aria-label="Счётчики">
             <div id="meters-list"></div>
+            <button type="button" class="btn-secondary" id="notify-btn" data-action="enable-notify" hidden>🔔 Включить уведомления</button>
             <button type="button" class="btn-secondary" data-action="add-meter">+ Добавить счётчик</button>
         </section>
 
@@ -99,7 +102,7 @@
         </button>
         <button type="button" class="nav-btn" data-tab="meters">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5M6 17h1M17 17h1"/></svg>
-            <span>Счётчики</span>
+            <span>Счётчики</span><i class="nav-dot" id="meters-dot" hidden></i>
         </button>
         <button type="button" class="nav-btn" data-tab="stats">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V10M12 21V4M19 21v-7"/></svg>

@@ -1,7 +1,7 @@
 'use strict';
 
 // Офлайн-кэш: при изменении файлов приложения увеличьте версию.
-const CACHE = 'kommunalka-v5';
+const CACHE = 'kommunalka-v6';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -14,6 +14,14 @@ self.addEventListener('activate', e => {
             .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
             .then(() => self.clients.claim())
     );
+});
+
+self.addEventListener('notificationclick', e => {
+    e.notification.close();
+    e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+        const open = list.find(c => 'focus' in c);
+        return open ? open.focus() : self.clients.openWindow('./');
+    }));
 });
 
 // stale-while-revalidate для своих файлов

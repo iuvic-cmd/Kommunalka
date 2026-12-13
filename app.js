@@ -5,6 +5,8 @@ const STORAGE_KEY = 'kommunalka_payments';
 const CURRENCY = 'MDL';
 
 const TYPES_KEY = 'kommunalka_types';
+const READING_DAY = 15; // с этого числа каждого месяца напоминаем передать показания
+const NOTIFIED_KEY = 'kommunalka_notified';
 const METERS_KEY = 'kommunalka_meters';
 const READINGS_KEY = 'kommunalka_readings';
 
@@ -412,6 +414,54 @@ function buildFilterChips() {
         state.types.map(t => chip(t.id, `${t.emoji} ${esc(t.label)}`, state.filter === t.id)).join('');
 }
 
+// ---------- Напоминание о показаниях ----------
+// Счётчики, по которым в текущем месяце нет показаний, начиная с READING_DAY.
+function metersDue() {
+    if (new Date().getDate() < READING_DAY) return [];
+    const period = currentPeriod();
+    return state.meters.filter(m => !state.readings.some(r => r.meterId === m.id && r.date.slice(0, 7) === period));
+}
+
+function renderReminder() {
+    const due = metersDue();
+    $('#meters-dot').hidden = !due.length;
+    const box = $('#reminder');
+    if (!due.length) { box.innerHTML = ''; return; }
+    const names = due.map(m => m.name).join(', ');
+    box.innerHTML = `<div class="reminder due" role="status">
+        <span>Пора передать показания<small>${esc(names)}</small></span>
+        ${state.tab === 'meters' ? '' : '<button type="button" data-action="goto-meters">Открыть</button>'}
+    </div>`;
+}
+
+function updateNotifyButton() {
+    $('#notify-btn').hidden = !('Notification' in window) || Notification.permission !== 'default';
+}
+
+async function enableNotify() {
+    if (!('Notification' in window)) return toast('Браузер не поддерживает уведомления');
+    const result = await Notification.requestPermission();
+    updateNotifyButton();
+    if (result === 'granted') { toast('Уведомления включены'); maybeNotify(); }
+    else toast('Уведомления не разрешены в браузере');
+}
+
+// Системное уведомление: не чаще раза в день, при открытии приложения.
+async function maybeNotify() {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const due = metersDue();
+    if (!due.length) return;
+    const today = todayISO();
+    try { if (localStorage.getItem(NOTIFIED_KEY) === today) return; } catch (e) { return; }
+    const title = 'Пора передать показания';
+    const options = { body: due.map(m => m.name).join(', '), icon: 'icon-192.png', tag: 'readings' };
+    try {
+        const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+        if (reg) await reg.showNotification(title, options); else new Notification(title, options);
+        localStorage.setItem(NOTIFIED_KEY, today);
+    } catch (e) { /* уведомления недоступны */ }
+}
+
 // ---------- Рендер: Счётчики ----------
 function deltaText(delta, meter) {
     return `${delta > 0 ? '+' : ''}${formatNum(delta)} ${meter.unit}`;
@@ -463,7 +513,11 @@ function meterCardHTML(m) {
             </span>
             <span class="card-right">
                 ${right}
-                <span class="badge ${sentThisMonth ? 'paid' : 'unpaid'}">${sentThisMonth ? '✓ Передано' : 'Не передано'}</span>
+                ${sentThisMonth
+                    ? `<span class="badge paid">✓ Передано</span>`
+                    : (new Date().getDate() >= READING_DAY
+                        ? `<span class="badge unpaid">Пора передать</span>`
+                        : `<span class="card-cost">Передать с ${READING_DAY} числа</span>`)}
             </span>
         </button>
         <div class="btn-row">
@@ -542,6 +596,7 @@ function renderAll() {
     renderHistory();
     renderMeters();
     renderStats();
+    renderReminder();
 }
 
 // ---------- Вкладки ----------
@@ -556,6 +611,7 @@ function switchTab(name) {
     $('#fab').hidden = name === 'stats';
     $('#fab').setAttribute('aria-label', name === 'meters' ? 'Внести показание' : 'Добавить счёт');
     window.scrollTo(0, 0);
+    renderReminder();
 }
 
 // ---------- Форма ----------
@@ -1072,6 +1128,8 @@ function onClick(e) {
         case 'export-json': return exportJSON();
         case 'export-csv': return exportCSV();
         case 'export-readings-csv': return exportReadingsCSV();
+        case 'goto-meters': return switchTab('meters');
+        case 'enable-notify': return enableNotify();
         case 'add-meter': return openMeterForm();
         case 'edit-meter': return openMeterForm(el.dataset.id);
         case 'close-meter': return closeMeterForm();
@@ -1126,6 +1184,8 @@ function init() {
 
     renderAll();
     switchTab('payments');
+    updateNotifyButton();
+    maybeNotify();
     if (!state.storageOk) toast('Хранилище браузера недоступно: данные не сохранятся');
 
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
