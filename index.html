@@ -42,6 +42,12 @@
             <div id="history-list"></div>
         </section>
 
+        <!-- Счётчики -->
+        <section id="screen-meters" class="screen" aria-label="Счётчики">
+            <div id="meters-list"></div>
+            <button type="button" class="btn-secondary" data-action="add-meter">+ Добавить счётчик</button>
+        </section>
+
         <!-- Статистика -->
         <section id="screen-stats" class="screen" aria-label="Статистика">
             <div class="year-row">
@@ -69,7 +75,8 @@
             <div class="data-actions">
                 <button type="button" class="btn-secondary" data-action="manage-types">Список услуг</button>
                 <button type="button" class="btn-secondary" data-action="export-json">Резервная копия (JSON)</button>
-                <button type="button" class="btn-secondary" data-action="export-csv">Экспорт в CSV</button>
+                <button type="button" class="btn-secondary" data-action="export-csv">Экспорт счетов в CSV</button>
+                <button type="button" class="btn-secondary" data-action="export-readings-csv">Экспорт показаний в CSV</button>
                 <button type="button" class="btn-secondary" data-action="import">Импорт из JSON</button>
                 <input type="file" id="import-file" accept="application/json,.json" hidden>
             </div>
@@ -89,6 +96,10 @@
         <button type="button" class="nav-btn" data-tab="history">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <span>История</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="meters">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5M6 17h1M17 17h1"/></svg>
+            <span>Счётчики</span>
         </button>
         <button type="button" class="nav-btn" data-tab="stats">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V10M12 21V4M19 21v-7"/></svg>
@@ -132,6 +143,78 @@
 
             <button type="submit" class="btn-primary" id="f-submit">Сохранить</button>
             <button type="button" class="btn-danger" id="f-delete" data-action="delete" hidden>Удалить счёт</button>
+        </form>
+    </dialog>
+
+    <!-- Счётчик (добавление / редактирование) -->
+    <dialog id="meter-sheet" aria-labelledby="meter-title">
+        <form id="meter-form" method="dialog" novalidate>
+            <div class="sheet-header">
+                <h2 id="meter-title">Новый счётчик</h2>
+                <button type="button" class="close-btn" data-action="close-meter" aria-label="Закрыть">&times;</button>
+            </div>
+
+            <div class="filter-chips" id="meter-presets" role="group" aria-label="Шаблоны"></div>
+
+            <label for="m-name">Название</label>
+            <input type="text" id="m-name" placeholder="Например, Холодная вода" maxlength="30" autocomplete="off">
+
+            <div class="field-row">
+                <div class="field-emoji">
+                    <label for="m-emoji">Значок</label>
+                    <input type="text" id="m-emoji" class="type-emoji" placeholder="💧" autocomplete="off">
+                </div>
+                <div class="field-grow">
+                    <label for="m-unit">Единица</label>
+                    <input type="text" id="m-unit" placeholder="м³" maxlength="8" autocomplete="off">
+                </div>
+            </div>
+
+            <label for="m-tariff">Тариф, MDL за единицу</label>
+            <input type="text" id="m-tariff" inputmode="decimal" placeholder="Необязательно" autocomplete="off" aria-describedby="tariff-hint">
+            <p class="hint" id="tariff-hint">Если указать тариф, приложение покажет примерную стоимость расхода.</p>
+
+            <label for="m-number">Номер счётчика</label>
+            <input type="text" id="m-number" placeholder="Необязательно" autocomplete="off">
+
+            <p id="meter-error" class="form-error" role="alert" hidden></p>
+
+            <button type="submit" class="btn-primary">Сохранить</button>
+            <button type="button" class="btn-danger" id="m-delete" data-action="delete-meter" hidden>Удалить счётчик</button>
+        </form>
+    </dialog>
+
+    <!-- Показание (добавление / редактирование) -->
+    <dialog id="reading-sheet" aria-labelledby="reading-title">
+        <form id="reading-form" method="dialog" novalidate>
+            <div class="sheet-header">
+                <h2 id="reading-title">Новое показание</h2>
+                <button type="button" class="close-btn" data-action="close-reading" aria-label="Закрыть">&times;</button>
+            </div>
+
+            <label for="r-meter">Счётчик</label>
+            <select id="r-meter"></select>
+
+            <label for="r-value">Показание</label>
+            <input type="text" id="r-value" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="r-hint">
+            <p class="hint" id="r-hint"></p>
+
+            <label for="r-date">Дата</label>
+            <input type="date" id="r-date">
+
+            <label for="r-note">Примечание</label>
+            <input type="text" id="r-note" placeholder="Необязательно" autocomplete="off">
+
+            <label class="toggle-row" for="r-reset">
+                <span>Счётчик заменён</span>
+                <input type="checkbox" id="r-reset">
+            </label>
+            <p class="hint">Отметьте, если это первое показание нового счётчика: расход считается от него.</p>
+
+            <p id="reading-error" class="form-error" role="alert" hidden></p>
+
+            <button type="submit" class="btn-primary">Сохранить</button>
+            <button type="button" class="btn-danger" id="r-delete" data-action="delete-reading" hidden>Удалить показание</button>
         </form>
     </dialog>
 

@@ -310,7 +310,7 @@ label {
     margin: 14px 0 6px;
 }
 
-input[type="text"], input[type="search"], input[type="number"], input[type="month"], select {
+input[type="text"], input[type="search"], input[type="number"], input[type="month"], input[type="date"], select {
     width: 100%;
     padding: 12px;
     border-radius: 10px;
@@ -489,3 +489,37 @@ input[type="text"], input[type="search"], input[type="number"], input[type="mont
 .type-del { background: var(--red-soft); }
 .type-add { background: var(--accent); color: #fff; font-size: 26px; font-weight: 500; }
 .type-lock { opacity: 0.5; }
+
+/* ---------- Счётчики ---------- */
+.card-delta { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.card-cost { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+.btn-row { display: flex; gap: 8px; margin: 0 14px 14px; }
+.btn-row .btn-pay { margin: 0; width: auto; flex: 1; }
+.btn-row .btn-pay.secondary { flex: none; padding: 10px 14px; }
+
+.reading-list { border-top: 1px solid var(--border); }
+.reading-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 14px;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+}
+.reading-row:last-child { border-bottom: none; }
+.reading-main { display: flex; flex-direction: column; min-width: 0; }
+.reading-date { font-size: 14px; font-weight: 600; }
+.reading-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.reading-value { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.reading-delta { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+.reading-side { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
+
+.field-row { display: flex; gap: 10px; }
+.field-emoji { flex: none; width: 76px; }
+.field-grow { flex: 1; min-width: 0; }
+#meter-presets { margin: 4px 0 0; }

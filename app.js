@@ -5,6 +5,16 @@ const STORAGE_KEY = 'kommunalka_payments';
 const CURRENCY = 'MDL';
 
 const TYPES_KEY = 'kommunalka_types';
+const METERS_KEY = 'kommunalka_meters';
+const READINGS_KEY = 'kommunalka_readings';
+
+// Шаблоны для быстрого создания счётчика
+const METER_PRESETS = [
+    { name: 'Холодная вода', emoji: '💧', unit: 'м³' },
+    { name: 'Горячая вода',  emoji: '♨️', unit: 'м³' },
+    { name: 'Газ',           emoji: '🔥', unit: 'м³' },
+    { name: 'Электричество', emoji: '⚡', unit: 'кВт·ч' },
+];
 
 // Стандартный список услуг. Пользователь может менять его в приложении.
 const DEFAULT_TYPES = [
@@ -26,6 +36,11 @@ const PAID_PREVIEW_LIMIT = 5;
 const state = {
     types: [],
     payments: [],
+    meters: [],
+    readings: [],
+    expanded: new Set(),
+    editingMeterId: null,
+    editingReadingId: null,
     tab: 'payments',
     filter: 'all',
     status: 'all',
@@ -49,6 +64,26 @@ function esc(value) {
 const moneyFmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatMoney = n => `${moneyFmt.format(n)} ${CURRENCY}`;
 const formatShort = n => (n >= 1000 ? `${Math.round(n / 100) / 10}к`.replace('.', ',') : String(Math.round(n)));
+
+const numFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+const formatNum = n => numFmt.format(n);
+const round3 = n => Math.round(n * 1000) / 1000;
+
+function parseNumber(str) {
+    const n = Number(String(str).trim().replace(/\s/g, '').replace(',', '.'));
+    return Number.isFinite(n) ? round3(n) : NaN;
+}
+
+function todayISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// 'ГГГГ-ММ-ДД' -> 'ДД.ММ.ГГГГ' (без часовых поясов)
+function formatDay(iso) {
+    const [y, m, d] = String(iso).split('-');
+    return `${d}.${m}.${y}`;
+}
 
 function uid() {
     return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
@@ -171,6 +206,74 @@ function saveData() {
         state.storageOk = false;
     }
     renderAll();
+}
+
+function normalizeMeter(m) {
+    if (!m || typeof m !== 'object') return null;
+    const name = String(m.name || '').trim().slice(0, 30);
+    if (!name) return null;
+    const tariff = m.tariff === null || m.tariff === undefined || m.tariff === '' ? null : Number(m.tariff);
+    return {
+        id: String(m.id || uid()),
+        name,
+        emoji: firstGrapheme(m.emoji) || '🔢',
+        unit: String(m.unit || '').trim().slice(0, 8) || 'ед.',
+        tariff: Number.isFinite(tariff) && tariff > 0 ? tariff : null,
+        number: String(m.number || '').trim().slice(0, 40),
+        createdAt: m.createdAt || new Date().toISOString(),
+    };
+}
+
+function normalizeReading(r) {
+    if (!r || typeof r !== 'object') return null;
+    const value = Number(r.value);
+    if (r.value === null || r.value === '' || !Number.isFinite(value) || value < 0) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return null;
+    return {
+        id: String(r.id || uid()),
+        meterId: String(r.meterId || ''),
+        value,
+        date: r.date,
+        note: String(r.note || ''),
+        reset: Boolean(r.reset),
+        createdAt: r.createdAt || new Date().toISOString(),
+    };
+}
+
+function loadMeters() {
+    try {
+        const m = JSON.parse(localStorage.getItem(METERS_KEY));
+        state.meters = (Array.isArray(m) ? m : []).map(normalizeMeter).filter(Boolean);
+        const r = JSON.parse(localStorage.getItem(READINGS_KEY));
+        const ids = new Set(state.meters.map(x => x.id));
+        state.readings = (Array.isArray(r) ? r : []).map(normalizeReading).filter(x => x && ids.has(x.meterId));
+    } catch (e) {
+        state.meters = [];
+        state.readings = [];
+        state.storageOk = false;
+    }
+}
+
+function saveMeterData() {
+    try {
+        localStorage.setItem(METERS_KEY, JSON.stringify(state.meters));
+        localStorage.setItem(READINGS_KEY, JSON.stringify(state.readings));
+    } catch (e) {
+        if (state.storageOk) toast('Не удалось сохранить данные в браузере');
+        state.storageOk = false;
+    }
+    renderAll();
+}
+
+// Показания счётчика по порядку (старые → новые) с расходом относительно предыдущего.
+function readingsWithDelta(meterId) {
+    const list = state.readings
+        .filter(r => r.meterId === meterId)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+    return list.map((r, i) => ({
+        r,
+        delta: i > 0 && !r.reset ? round3(r.value - list[i - 1].value) : null,
+    }));
 }
 
 // ---------- Рендер: общие куски ----------
@@ -309,6 +412,74 @@ function buildFilterChips() {
         state.types.map(t => chip(t.id, `${t.emoji} ${esc(t.label)}`, state.filter === t.id)).join('');
 }
 
+// ---------- Рендер: Счётчики ----------
+function deltaText(delta, meter) {
+    return `${delta > 0 ? '+' : ''}${formatNum(delta)} ${meter.unit}`;
+}
+
+function costText(delta, meter) {
+    return meter.tariff && delta > 0 ? `≈ ${formatMoney(delta * meter.tariff)}` : '';
+}
+
+function meterCardHTML(m) {
+    const items = readingsWithDelta(m.id);
+    const last = items[items.length - 1];
+    const open = state.expanded.has(m.id);
+    const sentThisMonth = last && last.r.date.slice(0, 7) === currentPeriod();
+
+    const info = last
+        ? `<span class="card-sub">Последнее: ${esc(formatNum(last.r.value))} ${esc(m.unit)} · ${esc(formatDay(last.r.date))}</span>`
+        : `<span class="card-sub">Показаний пока нет</span>`;
+    const right = last && last.delta !== null
+        ? `<span class="card-delta">${esc(deltaText(last.delta, m))}</span>${costText(last.delta, m) ? `<span class="card-cost">${esc(costText(last.delta, m))}</span>` : ''}`
+        : '';
+
+    const history = open && items.length
+        ? `<div class="reading-list">${[...items].reverse().map(({ r, delta }) => {
+            const sub = r.reset ? 'Замена счётчика' : (delta === null ? 'Первое показание' : '');
+            const cost = delta !== null ? costText(delta, m) : '';
+            return `<button type="button" class="reading-row" data-action="edit-reading" data-id="${esc(r.id)}" aria-label="Изменить показание от ${esc(formatDay(r.date))}">
+                <span class="reading-main">
+                    <span class="reading-date">${esc(formatDay(r.date))}</span>
+                    ${sub ? `<span class="reading-sub">${esc(sub)}</span>` : ''}
+                    ${r.note ? `<span class="reading-sub card-note">${esc(r.note)}</span>` : ''}
+                </span>
+                <span class="reading-side">
+                    <span class="reading-value">${esc(formatNum(r.value))} ${esc(m.unit)}</span>
+                    ${delta !== null ? `<span class="reading-delta">${esc(deltaText(delta, m))}${cost ? ' · ' + esc(cost) : ''}</span>` : ''}
+                </span>
+            </button>`;
+        }).join('')}</div>`
+        : '';
+
+    return `
+    <article class="card">
+        <button type="button" class="card-main" data-action="edit-meter" data-id="${esc(m.id)}" aria-label="Изменить счётчик: ${esc(m.name)}">
+            <span class="card-icon" aria-hidden="true">${esc(m.emoji)}</span>
+            <span class="card-info">
+                <span class="card-title">${esc(m.name)}</span>
+                ${m.number ? `<span class="card-sub">№ ${esc(m.number)}</span>` : ''}
+                ${info}
+            </span>
+            <span class="card-right">
+                ${right}
+                <span class="badge ${sentThisMonth ? 'paid' : 'unpaid'}">${sentThisMonth ? '✓ Передано' : 'Не передано'}</span>
+            </span>
+        </button>
+        <div class="btn-row">
+            <button type="button" class="btn-pay" data-action="add-reading" data-id="${esc(m.id)}">Внести показание</button>
+            ${items.length ? `<button type="button" class="btn-pay secondary" data-action="toggle-meter" data-id="${esc(m.id)}" aria-expanded="${open}">История (${items.length})</button>` : ''}
+        </div>
+        ${history}
+    </article>`;
+}
+
+function renderMeters() {
+    $('#meters-list').innerHTML = state.meters.length
+        ? state.meters.map(meterCardHTML).join('')
+        : emptyState('🔢', 'Счётчиков пока нет', 'Добавьте счётчик воды, газа или электричества и вносите показания');
+}
+
 // ---------- Рендер: Статистика ----------
 function renderYearSelect() {
     const years = new Set(state.payments.map(p => Number(p.period.slice(0, 4))));
@@ -369,6 +540,7 @@ function renderStats() {
 function renderAll() {
     renderPayments();
     renderHistory();
+    renderMeters();
     renderStats();
 }
 
@@ -382,6 +554,7 @@ function switchTab(name) {
         if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     $('#fab').hidden = name === 'stats';
+    $('#fab').setAttribute('aria-label', name === 'meters' ? 'Внести показание' : 'Добавить счёт');
     window.scrollTo(0, 0);
 }
 
@@ -487,6 +660,184 @@ function payPayment(id) {
     });
 }
 
+// ---------- Форма счётчика ----------
+const meterSheet = () => $('#meter-sheet');
+
+function showMeterError(msg) {
+    const el = $('#meter-error');
+    el.textContent = msg || '';
+    el.hidden = !msg;
+}
+
+function fillMeterForm(v) {
+    $('#m-name').value = v.name;
+    $('#m-emoji').value = v.emoji;
+    $('#m-unit').value = v.unit;
+}
+
+function openMeterForm(id = null) {
+    state.editingMeterId = id;
+    const m = id ? state.meters.find(x => x.id === id) : null;
+    showMeterError('');
+    $('#meter-title').textContent = m ? 'Изменить счётчик' : 'Новый счётчик';
+    $('#m-delete').hidden = !m;
+    $('#meter-presets').hidden = Boolean(m);
+    $('#meter-presets').innerHTML = METER_PRESETS.map((p, i) =>
+        `<button type="button" class="chip" data-preset="${i}">${p.emoji} ${esc(p.name)}</button>`).join('');
+    fillMeterForm(m ? m : { name: '', emoji: '', unit: '' });
+    $('#m-tariff').value = m && m.tariff ? String(m.tariff).replace('.', ',') : '';
+    $('#m-number').value = m ? m.number : '';
+    meterSheet().showModal();
+    if (!m) $('#m-name').focus();
+}
+
+function closeMeterForm() {
+    if (meterSheet().open) meterSheet().close();
+    state.editingMeterId = null;
+}
+
+function submitMeter(e) {
+    e.preventDefault();
+    const name = $('#m-name').value.trim();
+    const unit = $('#m-unit').value.trim();
+    const rawTariff = $('#m-tariff').value.trim();
+    const tariff = rawTariff === '' ? null : parseAmount(rawTariff);
+    if (!name) return showMeterError('Укажите название');
+    if (!unit) return showMeterError('Укажите единицу измерения, например м³');
+    if (tariff !== null && !(tariff > 0)) return showMeterError('Тариф должен быть больше нуля (или оставьте поле пустым)');
+
+    const fields = {
+        name: name.slice(0, 30),
+        emoji: firstGrapheme($('#m-emoji').value) || '🔢',
+        unit: unit.slice(0, 8),
+        tariff,
+        number: $('#m-number').value.trim().slice(0, 40),
+    };
+    const existing = state.editingMeterId && state.meters.find(x => x.id === state.editingMeterId);
+    if (existing) Object.assign(existing, fields);
+    else state.meters.push({ id: uid(), ...fields, createdAt: new Date().toISOString() });
+
+    closeMeterForm();
+    saveMeterData();
+}
+
+function deleteMeter() {
+    const idx = state.meters.findIndex(x => x.id === state.editingMeterId);
+    if (idx < 0) return;
+    const meter = state.meters[idx];
+    const own = state.readings.filter(r => r.meterId === meter.id);
+    const msg = own.length
+        ? `Удалить счётчик «${meter.name}» вместе с показаниями (${own.length})?`
+        : `Удалить счётчик «${meter.name}»?`;
+    if (!confirm(msg)) return;
+    state.meters.splice(idx, 1);
+    state.readings = state.readings.filter(r => r.meterId !== meter.id);
+    state.expanded.delete(meter.id);
+    closeMeterForm();
+    saveMeterData();
+    toast('Счётчик удалён', () => {
+        state.meters.splice(Math.min(idx, state.meters.length), 0, meter);
+        state.readings.push(...own);
+        saveMeterData();
+    });
+}
+
+// ---------- Форма показания ----------
+const readingSheet = () => $('#reading-sheet');
+
+function showReadingError(msg) {
+    const el = $('#reading-error');
+    el.textContent = msg || '';
+    el.hidden = !msg;
+}
+
+// Соседние показания по дате (без редактируемого).
+function neighbours(meterId, date, excludeId) {
+    const list = readingsWithDelta(meterId).map(x => x.r).filter(r => r.id !== excludeId);
+    const prev = [...list].reverse().find(r => r.date <= date) || null;
+    const next = list.find(r => r.date > date) || null;
+    return { prev, next };
+}
+
+function updateReadingHint() {
+    const meterId = $('#r-meter').value;
+    const m = state.meters.find(x => x.id === meterId);
+    const date = $('#r-date').value || todayISO();
+    const { prev } = neighbours(meterId, date, state.editingReadingId);
+    $('#r-hint').textContent = m && prev
+        ? `Предыдущее: ${formatNum(prev.value)} ${m.unit} от ${formatDay(prev.date)}`
+        : (m ? `Единица: ${m.unit}. Это будет первое показание.` : '');
+}
+
+function openReadingForm(meterId = null, readingId = null) {
+    if (!state.meters.length) return openMeterForm();
+    state.editingReadingId = readingId;
+    const r = readingId ? state.readings.find(x => x.id === readingId) : null;
+    showReadingError('');
+    $('#reading-title').textContent = r ? 'Изменить показание' : 'Новое показание';
+    $('#r-delete').hidden = !r;
+    $('#r-meter').innerHTML = state.meters
+        .map(m => `<option value="${esc(m.id)}">${esc(m.emoji)} ${esc(m.name)}</option>`).join('');
+    $('#r-meter').value = r ? r.meterId : (meterId || state.meters[0].id);
+    $('#r-value').value = r ? String(r.value).replace('.', ',') : '';
+    $('#r-date').value = r ? r.date : todayISO();
+    $('#r-note').value = r ? r.note : '';
+    $('#r-reset').checked = r ? r.reset : false;
+    updateReadingHint();
+    readingSheet().showModal();
+    if (!r) $('#r-value').focus();
+}
+
+function closeReadingForm() {
+    if (readingSheet().open) readingSheet().close();
+    state.editingReadingId = null;
+}
+
+function submitReading(e) {
+    e.preventDefault();
+    const meterId = $('#r-meter').value;
+    const meter = state.meters.find(x => x.id === meterId);
+    const rawValue = $('#r-value').value.trim();
+    const value = parseNumber(rawValue);
+    const date = $('#r-date').value;
+    const reset = $('#r-reset').checked;
+
+    if (!meter) return showReadingError('Выберите счётчик');
+    if (rawValue === '' || Number.isNaN(value) || value < 0) return showReadingError('Введите показание (число, не меньше нуля)');
+    if (value > 1_000_000_000) return showReadingError('Слишком большое значение');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return showReadingError('Укажите дату');
+    if (date > todayISO()) return showReadingError('Дата не может быть в будущем');
+
+    const { prev, next } = neighbours(meterId, date, state.editingReadingId);
+    if (!reset && prev && value < prev.value) {
+        return showReadingError(`Меньше предыдущего показания (${formatNum(prev.value)} от ${formatDay(prev.date)}). Если счётчик заменили, отметьте «Счётчик заменён»`);
+    }
+    if (next && !next.reset && value > next.value) {
+        return showReadingError(`Больше следующего показания (${formatNum(next.value)} от ${formatDay(next.date)}). Проверьте значение или дату`);
+    }
+
+    const fields = { meterId, value, date, note: $('#r-note').value.trim(), reset };
+    const existing = state.editingReadingId && state.readings.find(x => x.id === state.editingReadingId);
+    if (existing) Object.assign(existing, fields);
+    else state.readings.push({ id: uid(), ...fields, createdAt: new Date().toISOString() });
+
+    state.expanded.add(meterId);
+    closeReadingForm();
+    saveMeterData();
+}
+
+function deleteReading() {
+    const idx = state.readings.findIndex(x => x.id === state.editingReadingId);
+    if (idx < 0) return;
+    const [removed] = state.readings.splice(idx, 1);
+    closeReadingForm();
+    saveMeterData();
+    toast('Показание удалено', () => {
+        state.readings.splice(Math.min(idx, state.readings.length), 0, removed);
+        saveMeterData();
+    });
+}
+
 // ---------- Уведомления ----------
 let toastTimer = null;
 function toast(text, undoFn = null) {
@@ -518,15 +869,34 @@ function download(filename, content, mime) {
 
 function exportJSON() {
     const stamp = new Date().toISOString().slice(0, 10);
-    download(`kommunalka-${stamp}.json`, JSON.stringify({ version: 2, types: state.types, payments: state.payments }, null, 2), 'application/json');
+    download(`kommunalka-${stamp}.json`, JSON.stringify({ version: 3, types: state.types, payments: state.payments, meters: state.meters, readings: state.readings }, null, 2), 'application/json');
+}
+
+function csvCell(v) {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // защита от формул в Excel
+    return `"${s.replace(/"/g, '""')}"`;
+}
+
+function exportReadingsCSV() {
+    const header = ['Счётчик', 'Номер', 'Дата', 'Показание', 'Расход', 'Единица', 'Стоимость (' + CURRENCY + ')', 'Примечание'];
+    const rows = [];
+    state.meters.forEach(m => {
+        readingsWithDelta(m.id).forEach(({ r, delta }) => {
+            rows.push([
+                m.name, m.number, formatDay(r.date), String(r.value).replace('.', ','),
+                delta !== null ? String(delta).replace('.', ',') : '', m.unit,
+                delta !== null && m.tariff ? (delta * m.tariff).toFixed(2).replace('.', ',') : '',
+                r.reset ? ('Замена счётчика. ' + r.note).trim() : r.note,
+            ]);
+        });
+    });
+    if (!rows.length) return toast('Показаний пока нет');
+    const csv = '\ufeff' + [header, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');
+    download(`kommunalka-readings-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8');
 }
 
 function exportCSV() {
-    const csvCell = v => {
-        let s = String(v ?? '');
-        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // защита от формул в Excel
-        return `"${s.replace(/"/g, '""')}"`;
-    };
     const header = ['Период', 'Услуга', `Сумма (${CURRENCY})`, 'Статус', 'Дата оплаты', 'Лицевой счёт', 'Примечание'];
     const rows = [...state.payments]
         .sort((a, b) => a.period.localeCompare(b.period))
@@ -544,17 +914,34 @@ function importJSON(file) {
     reader.onload = () => {
         try {
             const parsed = JSON.parse(reader.result);
-            const list = Array.isArray(parsed) ? parsed : parsed && parsed.payments;
-            if (!Array.isArray(list)) throw new Error('bad format');
-            if (parsed && Array.isArray(parsed.types)) mergeTypes(parsed.types);
+            const obj = Array.isArray(parsed) ? { payments: parsed } : parsed;
+            if (!obj || typeof obj !== 'object') throw new Error('bad format');
+            const list = Array.isArray(obj.payments) ? obj.payments : [];
+            const metersIn = Array.isArray(obj.meters) ? obj.meters : [];
+            const readingsIn = Array.isArray(obj.readings) ? obj.readings : [];
+            if (!Array.isArray(obj.payments) && !metersIn.length && !readingsIn.length) throw new Error('bad format');
+            if (Array.isArray(obj.types)) mergeTypes(obj.types);
+
             const incoming = list.map(normalize).filter(Boolean);
-            if (!incoming.length) return toast('В файле нет счетов');
+            const mIn = metersIn.map(normalizeMeter).filter(Boolean);
+            const mergedMeters = new Map(state.meters.map(m => [m.id, m]));
+            mIn.forEach(m => mergedMeters.set(m.id, m));
+            const rIn = readingsIn.map(normalizeReading).filter(r => r && mergedMeters.has(r.meterId));
+            if (!incoming.length && !mIn.length && !rIn.length) return toast('В файле нет данных');
+
             const byId = new Map(state.payments.map(p => [p.id, p]));
             let added = 0;
             incoming.forEach(p => { if (!byId.has(p.id)) added++; byId.set(p.id, p); });
             state.payments = [...byId.values()];
+
+            const rById = new Map(state.readings.map(r => [r.id, r]));
+            rIn.forEach(r => rById.set(r.id, r));
+            state.meters = [...mergedMeters.values()];
+            state.readings = [...rById.values()];
             saveData();
-            toast(`Импортировано: ${incoming.length} (новых: ${added})`);
+            saveMeterData();
+            const extra = mIn.length || rIn.length ? `; счётчиков: ${mIn.length}, показаний: ${rIn.length}` : '';
+            toast(`Импортировано счетов: ${incoming.length} (новых: ${added})${extra}`);
         } catch (e) {
             toast('Неверный формат файла');
         }
@@ -648,8 +1035,10 @@ function deleteType(id) {
 
 // ---------- События ----------
 function onClick(e) {
-    const el = e.target.closest('[data-action], [data-tab], [data-filter], [data-status]');
+    const el = e.target.closest('[data-action], [data-tab], [data-filter], [data-status], [data-preset]');
     if (!el) return;
+
+    if (el.dataset.preset !== undefined) return fillMeterForm(METER_PRESETS[Number(el.dataset.preset)]);
 
     if (el.dataset.tab) return switchTab(el.dataset.tab);
 
@@ -670,7 +1059,7 @@ function onClick(e) {
     }
 
     switch (el.dataset.action) {
-        case 'add': return openForm();
+        case 'add': return state.tab === 'meters' ? openReadingForm() : openForm();
         case 'edit': return openForm(el.dataset.id);
         case 'pay': return payPayment(el.dataset.id);
         case 'close': return closeForm();
@@ -682,6 +1071,19 @@ function onClick(e) {
         case 'delete-type': return deleteType(el.dataset.id);
         case 'export-json': return exportJSON();
         case 'export-csv': return exportCSV();
+        case 'export-readings-csv': return exportReadingsCSV();
+        case 'add-meter': return openMeterForm();
+        case 'edit-meter': return openMeterForm(el.dataset.id);
+        case 'close-meter': return closeMeterForm();
+        case 'delete-meter': return deleteMeter();
+        case 'add-reading': return openReadingForm(el.dataset.id);
+        case 'edit-reading': return openReadingForm(null, el.dataset.id);
+        case 'close-reading': return closeReadingForm();
+        case 'delete-reading': return deleteReading();
+        case 'toggle-meter':
+            if (state.expanded.has(el.dataset.id)) state.expanded.delete(el.dataset.id);
+            else state.expanded.add(el.dataset.id);
+            return renderMeters();
         case 'import': return $('#import-file').click();
     }
 }
@@ -689,6 +1091,7 @@ function onClick(e) {
 function init() {
     loadTypes();
     loadData();
+    loadMeters();
 
     renderTypeSelect();
     buildFilterChips();
@@ -706,6 +1109,14 @@ function init() {
         if (file) importJSON(file);
         e.target.value = '';
     });
+    $('#meter-form').addEventListener('submit', submitMeter);
+    $('#reading-form').addEventListener('submit', submitReading);
+    $('#r-meter').addEventListener('change', updateReadingHint);
+    $('#r-date').addEventListener('change', updateReadingHint);
+    meterSheet().addEventListener('click', e => { if (e.target === meterSheet()) closeMeterForm(); });
+    meterSheet().addEventListener('close', () => { state.editingMeterId = null; });
+    readingSheet().addEventListener('click', e => { if (e.target === readingSheet()) closeReadingForm(); });
+    readingSheet().addEventListener('close', () => { state.editingReadingId = null; });
     $('#types-list').addEventListener('change', onTypeFieldChange);
     $('#new-type-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addType(); } });
     $('#types-sheet').addEventListener('click', e => { if (e.target === $('#types-sheet')) closeTypes(); });
