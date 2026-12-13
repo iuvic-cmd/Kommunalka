@@ -5,7 +5,8 @@ const STORAGE_KEY = 'kommunalka_payments';
 const CURRENCY = 'MDL';
 
 const TYPES_KEY = 'kommunalka_types';
-const READING_DAY = 15; // с этого числа каждого месяца напоминаем передать показания
+const READING_DAY_KEY = 'kommunalka_reading_day';
+const DEFAULT_READING_DAY = 15; // по умолчанию: с этого числа каждого месяца напоминаем передать показания
 const NOTIFIED_KEY = 'kommunalka_notified';
 const METERS_KEY = 'kommunalka_meters';
 const READINGS_KEY = 'kommunalka_readings';
@@ -40,6 +41,7 @@ const state = {
     payments: [],
     meters: [],
     readings: [],
+    readingDay: DEFAULT_READING_DAY,
     expanded: new Set(),
     editingMeterId: null,
     editingReadingId: null,
@@ -242,6 +244,27 @@ function normalizeReading(r) {
     };
 }
 
+function validDay(n) {
+    return Number.isInteger(n) && n >= 1 && n <= 28;
+}
+
+function loadReadingDay() {
+    try {
+        const n = Number(localStorage.getItem(READING_DAY_KEY));
+        if (validDay(n)) state.readingDay = n;
+    } catch (e) { /* значение по умолчанию */ }
+}
+
+function setReadingDay(n) {
+    if (!validDay(n)) return;
+    state.readingDay = n;
+    try { localStorage.setItem(READING_DAY_KEY, String(n)); }
+    catch (e) { state.storageOk = false; }
+    try { localStorage.removeItem(NOTIFIED_KEY); } catch (e) { /* не страшно */ }
+    renderAll();
+    maybeNotify();
+}
+
 function loadMeters() {
     try {
         const m = JSON.parse(localStorage.getItem(METERS_KEY));
@@ -417,7 +440,7 @@ function buildFilterChips() {
 // ---------- Напоминание о показаниях ----------
 // Счётчики, по которым в текущем месяце нет показаний, начиная с READING_DAY.
 function metersDue() {
-    if (new Date().getDate() < READING_DAY) return [];
+    if (new Date().getDate() < state.readingDay) return [];
     const period = currentPeriod();
     return state.meters.filter(m => !state.readings.some(r => r.meterId === m.id && r.date.slice(0, 7) === period));
 }
@@ -515,9 +538,9 @@ function meterCardHTML(m) {
                 ${right}
                 ${sentThisMonth
                     ? `<span class="badge paid">✓ Передано</span>`
-                    : (new Date().getDate() >= READING_DAY
+                    : (new Date().getDate() >= state.readingDay
                         ? `<span class="badge unpaid">Пора передать</span>`
-                        : `<span class="card-cost">Передать с ${READING_DAY} числа</span>`)}
+                        : `<span class="card-cost">Передать с ${state.readingDay} числа</span>`)}
             </span>
         </button>
         <div class="btn-row">
@@ -925,7 +948,7 @@ function download(filename, content, mime) {
 
 function exportJSON() {
     const stamp = new Date().toISOString().slice(0, 10);
-    download(`kommunalka-${stamp}.json`, JSON.stringify({ version: 3, types: state.types, payments: state.payments, meters: state.meters, readings: state.readings }, null, 2), 'application/json');
+    download(`kommunalka-${stamp}.json`, JSON.stringify({ version: 3, readingDay: state.readingDay, types: state.types, payments: state.payments, meters: state.meters, readings: state.readings }, null, 2), 'application/json');
 }
 
 function csvCell(v) {
@@ -977,6 +1000,7 @@ function importJSON(file) {
             const readingsIn = Array.isArray(obj.readings) ? obj.readings : [];
             if (!Array.isArray(obj.payments) && !metersIn.length && !readingsIn.length) throw new Error('bad format');
             if (Array.isArray(obj.types)) mergeTypes(obj.types);
+            if (validDay(obj.readingDay)) setReadingDay(obj.readingDay);
 
             const incoming = list.map(normalize).filter(Boolean);
             const mIn = metersIn.map(normalizeMeter).filter(Boolean);
@@ -1150,6 +1174,11 @@ function init() {
     loadTypes();
     loadData();
     loadMeters();
+    loadReadingDay();
+
+    $('#reading-day').innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+    $('#reading-day').value = state.readingDay;
+    $('#reading-day').addEventListener('change', e => setReadingDay(Number(e.target.value)));
 
     renderTypeSelect();
     buildFilterChips();

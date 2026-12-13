@@ -47,6 +47,10 @@
         <!-- Счётчики -->
         <section id="screen-meters" class="screen" aria-label="Счётчики">
             <div id="meters-list"></div>
+            <div class="year-row reading-day-row">
+                <label for="reading-day">Напоминать с числа</label>
+                <select id="reading-day" aria-label="Число месяца для напоминания"></select>
+            </div>
             <button type="button" class="btn-secondary" id="notify-btn" data-action="enable-notify" hidden>🔔 Включить уведомления</button>
             <button type="button" class="btn-secondary" data-action="add-meter">+ Добавить счётчик</button>
         </section>
